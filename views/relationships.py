@@ -76,8 +76,13 @@ st.caption(f"Total in view {money(total)}. Account colors: orange = AWS, blue = 
 # ------------------------------------------------------------------ concentration matrix
 st.subheader("Concentration matrix — which services dominate which accounts / projects")
 mode = st.radio("Show", ["$ spend", "% of the account's spend"], horizontal=True)
-accts = [a for a in d.groupby("account").cost_net.sum().nlargest(nA).index]
-svcs = [s for s in d.groupby("service").cost_net.sum().nlargest(nS).index]
+acct_spend = d.groupby("account").cost_net.sum().sort_values(ascending=False)
+picked = st.multiselect("Accounts / projects to include (any of the %d in this window; leave empty for the top %d)" % (len(acct_spend), nA),
+                        list(acct_spend.index), format_func=lambda a: f"{a}  ({money(acct_spend[a])})", key="rel_matrix_accts")
+accts = [a for a in acct_spend.index if a in picked] if picked else list(acct_spend.index[:nA])
+# with a hand-picked set, rank the services within that set so the columns are relevant to it
+svcs = list(d[d.account.isin(accts)].groupby("service").cost_net.sum().nlargest(nS).index) if picked else \
+    list(d.groupby("service").cost_net.sum().nlargest(nS).index)
 m = d[d.account.isin(accts)].pivot_table(index="account", columns="service", values="cost_net", aggfunc="sum", fill_value=0.0)
 row_tot = m.sum(axis=1)
 m = m.reindex(index=accts, columns=svcs, fill_value=0.0)
@@ -90,6 +95,11 @@ hm = go.Figure(go.Heatmap(z=z.values, x=[s[:30] for s in z.columns], y=[a[:34] f
 hm.update_layout(template=TEMPLATE, height=max(380, 26 * len(accts) + 190), margin=dict(t=10, l=10, r=10, b=10),
                  xaxis=dict(side="top", tickangle=-35), yaxis=dict(autorange="reversed", automargin=True))
 show(hm, width="stretch")
+_exp = (z * 100).round(2) if mode.startswith("%") else z.round(2)
+_exp.insert(0, "account total (all services)", row_tot.reindex(_exp.index).round(2))
+_exp.index.name = "account"
+st.download_button("Download matrix CSV", _exp.to_csv().encode("utf-8"),
+                   f"concentration_matrix_{'pct' if mode.startswith('%') else 'usd'}_{last:%Y-%m}.csv", "text/csv", key="rel_matrix_dl")
 
 st.subheader("Biggest account → service pairings")
 pr = d.groupby(["provider", "account", "service"], as_index=False).cost_net.sum().nlargest(15, "cost_net")
